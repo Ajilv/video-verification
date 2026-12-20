@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Type check
+        run: mypy app/
+
+      - name: Security scan
+        run: bandit -c pyproject.toml -r app -lll
+
+      - name: Tests
+        # Unit tests need no models; the integration test is opt-in.
+        run: pytest --cov=app --cov-report=term --cov-fail-under=90
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check dependencies for known vulnerabilities
+        run: |
+          pip install pip-audit==2.10.1
+          pip-audit -r requirements.txt -r requirements-vision.txt
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t video-verification:ci .
+      - name: Start it and check health
+        run: |
+          docker run -d --name vv -p 8000:8000 -e ENVIRONMENT=production -e API_KEY=ci-key video-verification:ci
+          for i in $(seq 1 30); do
+            if curl -fs http://localhost:8000/api/v1/health | grep -q '"video_verification":"enabled"'; then
+              echo "healthy and enabled"; exit 0
+            fi
+            sleep 2
+          done
+          docker logs vv
+          exit 1

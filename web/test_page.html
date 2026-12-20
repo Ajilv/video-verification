@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Video Verification Tester</title>
+  <!--
+    Local tester for /api/v1/verification/*. Records you following the random
+    challenge, submits it, and shows every check. With VERIFICATION_DEBUG_TRACES=true
+    (development only) it also plots head angles and mouth vs. voice per frame, which
+    is what calibrating the thresholds needs.
+
+    Open this file in Chrome or Edge. If the camera is blocked on file://, serve it:
+        python -m http.server 8080      then open http://localhost:8080/test_page.html
+  -->
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0f1117; --surface: #1a1d27; --surface2: #22263a; --border: #2e3350;
+      --accent: #6c63ff; --ok: #00c6a2; --warn: #ffb547; --bad: #ff5470;
+      --text: #e8eaf6; --muted: #7b82a8; --radius: 12px;
+    }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text);
+           min-height: 100vh; padding: 24px; }
+    h1 { font-size: 20px; margin-bottom: 4px; }
+    .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+    .grid { display: grid; grid-template-columns: 340px 1fr; gap: 20px; align-items: start; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+    .card h2 { font-size: 14px; color: var(--muted); font-weight: 600; margin-bottom: 12px; text-transform: uppercase; letter-spacing: .04em; }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+    input, select { width: 100%; background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+                    border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .row input[type=checkbox] { width: auto; }
+    button { background: var(--accent); color: white; border: 0; border-radius: 8px; padding: 10px 14px;
+             font-size: 14px; font-weight: 600; cursor: pointer; width: 100%; margin-top: 12px; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    button.secondary { background: var(--surface2); border: 1px solid var(--border); }
+    .stage { position: relative; background: #000; border-radius: var(--radius); overflow: hidden; aspect-ratio: 4/3; }
+    video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    video.mirror { transform: scaleX(-1); }
+    .prompt { position: absolute; inset: auto 0 0 0; padding: 18px; text-align: center; font-size: 22px; font-weight: 700;
+              background: linear-gradient(transparent, rgba(0,0,0,.85)); min-height: 90px; }
+    .prompt .digits { font-size: 46px; letter-spacing: .25em; display: block; margin-top: 6px; }
+    .arrow { position: absolute; top: 40%; font-size: 72px; opacity: .9; }
+    .rec { position: absolute; top: 12px; left: 12px; background: var(--bad); padding: 4px 10px; border-radius: 20px;
+           font-size: 12px; font-weight: 700; display: none; }
+    .decision { font-size: 26px; font-weight: 800; padding: 10px 14px; border-radius: 10px; display: inline-block; margin-bottom: 8px; }
+    .approved { background: rgba(0,198,162,.15); color: var(--ok); }
+    .review { background: rgba(255,181,71,.15); color: var(--warn); }
+    .rejected { background: rgba(255,84,112,.15); color: var(--bad); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    td, th { border-bottom: 1px solid var(--border); padding: 7px 6px; text-align: left; vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    .s-passed { color: var(--ok); } .s-warning { color: var(--warn); } .s-failed { color: var(--bad); } .s-skipped { color: var(--muted); }
+    code, pre { font-family: Consolas, monospace; font-size: 12px; color: #b9c0e6; white-space: pre-wrap; word-break: break-word; }
+    canvas { width: 100%; height: 200px; background: var(--surface2); border-radius: 8px; margin-top: 8px; }
+    .legend { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .legend b { font-weight: 700; }
+    .log { font-size: 12px; color: var(--muted); margin-top: 10px; min-height: 18px; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <h1>Video Verification Tester</h1>
+  <div class="sub">Records an attempt at a random challenge and shows how each check judged it.</div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Setup</h2>
+      <label>API base URL</label>
+      <input id="base" value="http://localhost:8000" />
+      <label>API key (X-API-Key, if the service has one)</label>
+      <input id="key" placeholder="optional" />
+      <label>Subject id</label>
+      <input id="subject" value="tester-1" />
+      <label>Language the digits are spoken in</label>
+      <select id="lang">
+        <option value="en">English</option><option value="hi">Hindi</option><option value="ar">Arabic</option>
+        <option value="es">Spanish</option><option value="fr">French</option><option value="de">German</option>
+        <option value="it">Italian</option><option value="pt">Portuguese</option><option value="ru">Russian</option>
+      </select>
+      <label>Reference photo (optional — profile or ID photo to match)</label>
+      <input id="ref" type="file" accept="image/*" />
+      <label>Seconds per head movement</label>
+      <input id="stepSecs" type="number" value="3" min="2" max="6" step="0.5" />
+      <div class="row" style="margin-top:10px"><input id="mirror" type="checkbox" checked /><span style="font-size:13px">Mirror the preview (the recording is never mirrored)</span></div>
+      <button id="camBtn" class="secondary">1. Turn on camera</button>
+      <button id="goBtn" disabled>2. Start verification</button>
+      <div class="log" id="log"></div>
+      <div id="download"></div>
+    </div>
+
+    <div>
+      <div class="stage">
+        <video id="video" class="mirror" autoplay playsinline muted></video>
+        <div class="rec" id="rec">● REC</div>
+        <div class="arrow" id="arrow"></div>
+        <div class="prompt" id="prompt">Turn on the camera to begin.</div>
+      </div>
+
+      <div class="card" id="resultCard" style="margin-top:20px; display:none">
+        <h2>Result</h2>
+        <div id="decision"></div>
+        <div id="reasons" style="font-size:13px;color:var(--muted)"></div>
+        <table id="checks"><thead><tr><th>Check</th><th>Status</th><th>Reason</th><th>Values</th></tr></thead><tbody></tbody></table>
+        <div id="debug" style="display:none; margin-top:16px">
+          <h2>Traces (development only)</h2>
+          <div style="font-size:13px">Whisper heard: <code id="transcript"></code></div>
+          <canvas id="poseChart" width="1200" height="260"></canvas>
+          <div class="legend"><b style="color:#6c63ff">yaw</b> (+ = your left) · <b style="color:#00c6a2">pitch</b> (+ = up) ·
+            dashed = turn / look-up thresholds · grey bars = when each step was shown</div>
+          <canvas id="mouthChart" width="1200" height="200"></canvas>
+          <div class="legend"><b style="color:#ffb547">mouth opening</b> (jawOpen) · <b style="color:#ff5470">voice loudness</b> (scaled) — they should rise and fall together while you speak</div>
+        </div>
+        <details style="margin-top:12px"><summary style="cursor:pointer;color:var(--muted);font-size:13px">Raw response</summary><pre id="raw"></pre></details>
+      </div>
+    </div>
+  </div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let stream = null;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const log = (m) => { $('log').textContent = m; };
+const ARROWS = { turn_left: '⬅', turn_right: '➡', look_up: '⬆' };
+
+$('mirror').onchange = () => $('video').classList.toggle('mirror', $('mirror').checked);
+
+$('camBtn').onclick = async () => {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+      audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true },
+    });
+    $('video').srcObject = stream;
+    $('prompt').textContent = 'Camera ready. Sit facing the camera in good light.';
+    $('goBtn').disabled = false;
+    log('');
+  } catch (e) {
+    log('Camera/microphone blocked: ' + e.message + ' — see the note at the top of this file.');
+  }
+};
+
+function headers() {
+  const h = {};
+  const k = $('key').value.trim();
+  if (k) h['X-API-Key'] = k;
+  return h;
+}
+
+async function api(path, opts) {
+  const res = await fetch($('base').value.replace(/\/$/, '') + path, opts);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || body.status === false) throw new Error(`${res.status}: ${body.message || JSON.stringify(body)}`);
+  return body.data;
+}
+
+function pickMime() {
+  for (const m of ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm', 'video/mp4']) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
+  }
+  return '';
+}
+
+function showPrompt(text, digits, arrow, side) {
+  $('prompt').innerHTML = text + (digits ? `<span class="digits">${digits}</span>` : '');
+  const a = $('arrow');
+  a.textContent = arrow || '';
+  // The arrow points to the side the user sees their head go in the (mirrored) preview.
+  const mirrored = $('mirror').checked;
+  a.style.left = a.style.right = '';
+  if (side === 'left') a.style[mirrored ? 'left' : 'right'] = '24px';
+  else if (side === 'right') a.style[mirrored ? 'right' : 'left'] = '24px';
+  else { a.style.left = 'calc(50% - 30px)'; a.style.top = '8%'; return; }
+  a.style.top = '40%';
+}
+
+$('goBtn').onclick = async () => {
+  $('goBtn').disabled = true;
+  $('resultCard').style.display = 'none';
+  $('download').innerHTML = '';
+  try {
+    log('Creating session…');
+    const session = await api('/api/v1/verification/sessions', {
+      method: 'POST',
+      headers: { ...headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subject_id: $('subject').value, language: $('lang').value }),
+    });
+    log(`Session ${session.session_id.slice(0, 8)}… expires ${new Date(session.expires_at).toLocaleTimeString()}`);
+
+    const mime = pickMime();
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 1_500_000 } : undefined);
+    const chunks = [];
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    const stopped = new Promise((r) => (rec.onstop = r));
+
+    showPrompt('Get ready… look straight at the camera');
+    await sleep(1500);
+    rec.start(250);
+    const t0 = performance.now();
+    const now = () => Math.round((performance.now() - t0) / 10) / 100;
+    $('rec').style.display = 'block';
+    const events = [];
+
+    showPrompt('Look at the camera');
+    await sleep(1500);
+    const stepMs = Number($('stepSecs').value) * 1000;
+    for (const [i, step] of session.challenge.steps.entries()) {
+      events.push({ step: i, shown_at: now() });
+      if (step.type === 'head_action') {
+        const side = step.action === 'turn_left' ? 'left' : step.action === 'turn_right' ? 'right' : 'up';
+        showPrompt(step.instruction, '', ARROWS[step.action], side);
+        await sleep(stepMs);
+        showPrompt('Look back at the camera');
+        await sleep(900);
+      } else {
+        showPrompt('Read these digits out loud, one at a time', step.digits.split('').join(' '));
+        await sleep(Math.max(4500, step.digits.length * 1100));
+      }
+    }
+    showPrompt('Done — hold still');
+    await sleep(700);
+    rec.stop();
+    await stopped;
+    $('rec').style.display = 'none';
+
+    const blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
+    const ext = (rec.mimeType || '').includes('mp4') ? 'mp4' : 'webm';
+    const url = URL.createObjectURL(blob);
+    $('download').innerHTML = `<a href="${url}" download="attempt-${Date.now()}.${ext}">Download this recording</a> (${(blob.size / 1e6).toFixed(1)} MB)`;
+
+    showPrompt('Checking…');
+    log('Uploading and analysing…');
+    const form = new FormData();
+    form.append('subject_id', $('subject').value);
+    form.append('video', blob, `attempt.${ext}`);
+    form.append('prompt_events', JSON.stringify(events));
+    if ($('ref').files[0]) form.append('reference_image', $('ref').files[0]);
+    const result = await api(`/api/v1/verification/sessions/${session.session_id}/submit`, {
+      method: 'POST', headers: headers(), body: form,
+    });
+    render(result, events);
+    showPrompt(`Result: ${result.decision.toUpperCase()}`);
+    log(`Analysed in ${result.processing_ms} ms`);
+  } catch (e) {
+    log('Error: ' + e.message);
+    showPrompt('Something went wrong — see the message on the left.');
+    $('rec').style.display = 'none';
+  } finally {
+    $('goBtn').disabled = false;
+  }
+};
+
+function fmt(details) {
+  if (!details) return '';
+  return Object.entries(details)
+    .filter(([k]) => k !== 'note')
+    .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`)
+    .join('  ');
+}
+
+function render(r, events) {
+  $('resultCard').style.display = 'block';
+  $('decision').innerHTML = `<span class="decision ${r.decision}">${r.decision.toUpperCase()}</span>`;
+  $('reasons').textContent = r.reasons.length ? 'Reasons: ' + r.reasons.join(', ') + (r.retry_allowed ? ' — retry allowed' : ' — no retry') : '';
+  const tb = $('checks').querySelector('tbody');
+  tb.innerHTML = '';
+  for (const [name, c] of Object.entries(r.checks)) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${name}</td><td class="s-${c.status}">${c.status}</td><td>${c.reason || ''}</td><td><code>${fmt(c.details)}</code></td>`;
+    tb.appendChild(tr);
+  }
+  $('raw').textContent = JSON.stringify(r, null, 2);
+  if (r.debug) {
+    $('debug').style.display = 'block';
+    $('transcript').textContent = JSON.stringify(r.debug.transcript);
+    drawPose(r.debug, events);
+    drawMouth(r.debug);
+  } else {
+    $('debug').style.display = 'none';
+  }
+}
+
+function chart(canvas, t, series, opts) {
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height, pad = 34;
+  ctx.clearRect(0, 0, W, H);
+  const tMax = t[t.length - 1] || 1;
+  const x = (v) => pad + (v / tMax) * (W - pad - 8);
+  const y = (v) => H - pad / 2 - ((v - opts.min) / (opts.max - opts.min)) * (H - pad);
+  ctx.font = '12px Segoe UI'; ctx.fillStyle = '#7b82a8';
+  for (const g of opts.grid) {
+    ctx.strokeStyle = '#2e3350'; ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(pad, y(g)); ctx.lineTo(W, y(g)); ctx.stroke();
+    ctx.fillText(String(g), 2, y(g) + 4);
+  }
+  for (const b of opts.bands || []) {
+    ctx.fillStyle = 'rgba(123,130,168,.18)'; ctx.fillRect(x(b), 0, 4, H);
+  }
+  for (const l of opts.lines || []) {
+    ctx.strokeStyle = l.color; ctx.setLineDash([6, 5]); ctx.beginPath(); ctx.moveTo(pad, y(l.v)); ctx.lineTo(W, y(l.v)); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  for (const s of series) {
+    ctx.strokeStyle = s.color; ctx.lineWidth = 2; ctx.beginPath();
+    let pen = false;
+    s.v.forEach((v, i) => {
+      if (v === null || v === undefined) { pen = false; return; }
+      if (!pen) { ctx.moveTo(x(t[i]), y(v)); pen = true; } else ctx.lineTo(x(t[i]), y(v));
+    });
+    ctx.stroke(); ctx.lineWidth = 1;
+  }
+}
+
+function drawPose(d, events) {
+  const vals = [...d.yaw, ...d.pitch].filter((v) => v !== null);
+  const lim = Math.max(40, ...vals.map(Math.abs));
+  chart($('poseChart'), d.t, [{ v: d.yaw, color: '#6c63ff' }, { v: d.pitch, color: '#00c6a2' }], {
+    min: -lim, max: lim, grid: [-30, -15, 0, 15, 30],
+    lines: [
+      { v: d.turn_threshold, color: '#6c63ff' }, { v: -d.turn_threshold, color: '#6c63ff' },
+      { v: d.pitch_threshold, color: '#00c6a2' },
+    ],
+    bands: events.map((e) => e.shown_at),
+  });
+}
+
+function drawMouth(d) {
+  const maxLoud = Math.max(1e-6, ...d.loudness);
+  const loud = d.loudness.map((v) => (v / maxLoud) * 0.6);
+  chart($('mouthChart'), d.t, [{ v: d.jaw_open, color: '#ffb547' }, { v: loud, color: '#ff5470' }], {
+    min: 0, max: 0.7, grid: [0, 0.2, 0.4, 0.6],
+  });
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+[project]
+name = "video-verification"
+version = "0.1.0"
+description = "Selfie video verification: random head movements and spoken digits, lip sync, identity consistency and face match"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "Ajil Sajith" }]
+
+[project.urls]
+Homepage = "https://github.com/Ajilv"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+exclude = [".git", ".venv", "venv", "__pycache__", "models"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "C4", "UP", "ARG", "SIM", "D"]
+ignore = [
+    "E501",   # line length is left to the formatter
+    "B008",   # FastAPI Depends() in argument defaults
+    "B904",   # raise without from
+    "ARG001",
+    "ARG002",
+    "D100", "D101", "D102", "D103", "D104", "D105", "D107",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ARG", "D", "SIM102"]
+"__init__.py" = ["F401"]
+
+[tool.mypy]
+python_version = "3.12"
+check_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+ignore_missing_imports = true
+exclude = ["venv", ".venv", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--tb=short"
+asyncio_mode = "auto"
+markers = ["integration: needs ffmpeg, the vision packages and the model files"]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.coverage.run]
+source = ["app"]
+omit = ["app/modules/speech/providers/*"]
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]

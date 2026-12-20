@@ -1,0 +1,6 @@
+# LF everywhere, so scripts and the Dockerfile work on Linux and in CI.
+* text=auto eol=lf
+*.jpg binary
+*.png binary
+*.onnx binary
+*.task binary

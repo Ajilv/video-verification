@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Secrets and local settings
+.env
+
+# Downloaded models (scripts/download_models.py fetches them)
+models/
+
+# Review evidence: biometric data, never commit it
+evidence/
+
+# Local test media: never commit people's faces or voices
+*.mp4
+*.webm
+*.mov
+*.mkv
+*.wav
+*.jpg
+*.jpeg
+*.png

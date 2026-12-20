@@ -1,0 +1,16 @@
+.git
+.venv
+venv
+__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.env
+models
+tests
+web
+*.mp4
+*.webm
+*.jpg
+*.png
+evidence

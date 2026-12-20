@@ -1,0 +1,25 @@
+# Vision dependencies for video verification.
+#
+# Install with the base requirements, then download the model files:
+#
+#     pip install -r requirements.txt -r requirements-vision.txt
+#     python scripts/download_models.py
+#
+# ffmpeg must also be on PATH.
+#
+# Pinned to the versions the thresholds were tested and calibrated with: a new
+# MediaPipe model can move yaw, pitch and jawOpen readings, which the
+# thresholds depend on. Re-run the calibration before raising them.
+#
+# Licences:
+#   mediapipe              Apache-2.0  (Face Landmarker: head pose, mouth)
+#   opencv-contrib-python  Apache-2.0  (YuNet detector, SFace recogniser)
+#   numpy                  BSD-3
+#
+# mediapipe pins opencv-contrib-python itself. Do NOT also install
+# opencv-python or opencv-python-headless: two OpenCV wheels in one environment
+# overwrite each other's cv2 package and break the import.
+
+mediapipe==1.4.0
+opencv-contrib-python==5.1.0.95
+numpy==2.5.5

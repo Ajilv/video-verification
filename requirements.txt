@@ -1,0 +1,23 @@
+# Web service
+fastapi==0.141.1
+starlette==1.6.0
+uvicorn==0.38.0
+pydantic==2.13.5
+pydantic-settings==2.14.2
+python-multipart==0.0.32
+python-json-logger==2.0.7
+
+# Speech-to-text for the spoken digits.
+# STT_PROVIDER=local (default): faster-whisper on this machine, free.
+faster-whisper==1.2.1
+# faster-whisper decodes audio with PyAV and passes metadata_errors=, which
+# PyAV 17 removed. Keep below 17 until faster-whisper supports it.
+av>=12,<17
+# STT_PROVIDER=openai: OpenAI's hosted Whisper (paid, needs OPENAI_API_KEY).
+openai==1.10.0
+
+# Shared session store for several workers (VERIFICATION_REDIS_URL). Optional at
+# runtime: only imported when the URL is set.
+redis==8.2.1
+# Prometheus metrics at /metrics.
+prometheus-client==0.27.0
